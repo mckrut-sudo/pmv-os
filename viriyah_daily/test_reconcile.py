@@ -43,6 +43,48 @@ def test_unit():
     assert not rc.same("vol_net", 100.00, 100.02)
     assert rc.same("sum_insured", None, 100000)          # 2+/3+: no sum insured in report
     assert rc.same("chassis_no", "LN908244779", "ln90-8244779")
+    assert rc.norm_name("องค์การบริหารส่วนตำบล นาใต้") == rc.norm_name("อบต. นาใต้")
+    assert rc.norm_name("เทศบาลตำบลท่าข้าม") == rc.norm_name("ทต.ท่าข้าม")
+    test_reused_notify()
+    test_output_name()
+
+
+def test_reused_notify():
+    """E16153 is reused across years: keep the application whose cover start matches."""
+    p = vr.Policy(seq_no=1, notify_no="69701/รย/E16153", policy_no="69701/กธ/E16153-10",
+                  insured_name="นาย ก ข", plate="1กข 1234", chassis_no="ABC123",
+                  vol_net=1000.0, vol_gross=1074.0, cover_start="09/12/2569", cover_end="09/12/2570")
+    base = {"notify_no": "E16153", "policy_no": "", "insured_name": p.insured_name, "plate": p.plate,
+            "chassis_no": "ABC123", "sum_insured": None, "vol_net": 1000.0, "vol_gross": 1074.0,
+            "cover_end": "2027-12-09"}
+    rows = [dict(base, name="PMV2312-0001", pmv_no="P229/9314", cover_start="2023-05-01", chassis_no="OLD1"),
+            dict(base, name="PMV2412-0002", pmv_no="K028/0677", cover_start="2024-08-01", chassis_no="OLD2"),
+            dict(base, name="PMV2612-0003", pmv_no="P292/9595", cover_start="2026-12-09")]
+    r = rc.reconcile([p], FakeERP(rows), "Car Insurance", FMAP)[0]
+    assert r.status == rc.OK and r.pmv_no == "P292/9595", (r.status, r.pmv_no)
+    # same start date twice -> chassis decides
+    rows.append(dict(base, name="PMV2612-0004", pmv_no="P293/0001", cover_start="2026-12-09", chassis_no="ZZZ"))
+    r = rc.reconcile([p], FakeERP(rows), "Car Insurance", FMAP)[0]
+    assert r.status == rc.OK and r.pmv_no == "P292/9595", (r.status, r.pmv_no)
+    # still ambiguous -> manual
+    rows.append(dict(base, name="PMV2612-0005", pmv_no="P294/0002", cover_start="2026-12-09"))
+    r = rc.reconcile([p], FakeERP(rows), "Car Insurance", FMAP)[0]
+    assert r.status == rc.MULTIPLE, r.status
+
+
+def test_output_name():
+    import tempfile
+    import daily
+    rep = vr.Report({"วันที่ยืนยันกรมธรรม์_จาก": "09/12/2569"}, [], {}, [])
+    with tempfile.TemporaryDirectory() as d:
+        pdf = os.path.join(d, "x.pdf")
+        a = daily.output_path("policy", pdf, rep)
+        assert os.path.basename(a) == "รายการตรวจสอบรับประกัน_ลงเลขกรมธรรม์_09-12-2569.xlsx", a
+        open(a, "w").close()
+        b = daily.output_path("policy", pdf, rep)
+        assert b.endswith("_09-12-2569 (2).xlsx"), b
+        c = daily.output_path("policy", pdf, rep, saved=True)
+        assert c.endswith("_09-12-2569_บันทึกแล้ว.xlsx"), c
 
 
 def test_sample():

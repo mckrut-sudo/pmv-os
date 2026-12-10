@@ -16,6 +16,10 @@ class ERPNextError(RuntimeError):
     pass
 
 
+class LoginError(ERPNextError):
+    """Wrong email or password."""
+
+
 class ERPNext:
     def __init__(self, url: str, timeout: int = 30):
         self.url = url.rstrip("/")
@@ -27,7 +31,7 @@ class ERPNext:
         r = self.s.post(f"{self.url}/api/method/login",
                         data={"usr": user, "pwd": password}, timeout=self.timeout)
         if r.status_code != 200:
-            raise ERPNextError("ล็อกอิน ERPNext ไม่สำเร็จ ตรวจอีเมลและรหัสผ่านของบัญชีบอท")
+            raise LoginError("ล็อกอิน ERPNext ไม่สำเร็จ ตรวจอีเมลและรหัสผ่านของบัญชีบอท")
         # Writes may need the CSRF token that /desk embeds in the page.
         try:
             page = self.s.get(f"{self.url}/desk", timeout=self.timeout).text

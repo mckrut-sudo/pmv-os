@@ -92,6 +92,9 @@ _NAME_REPL = [
     (r"^ห้างหุ้นส่วนจำกัด", "หจก."),
     (r"^บริษัท\s*(.*?)\s*จำกัด\s*(\(มหาชน\))?$", r"บจ.\1\2"),
     (r"^บริษัท", "บจ."),
+    (r"องค์การบริหารส่วนตำบล", "อบต."),
+    (r"องค์การบริหารส่วนจังหวัด", "อบจ."),
+    (r"เทศบาลตำบล", "ทต."),
 ]
 
 
@@ -254,6 +257,25 @@ def compare(p: Policy, candidates: list[dict], fmap: dict) -> Result:
     return res
 
 
+def narrow(p: Policy, rows: list[dict], fmap: dict) -> list[dict]:
+    """Short notify numbers (E16153) are reused in other years. When several
+    applications carry the same number, keep the one whose cover start date
+    matches the report; if still several, the one with the same chassis."""
+    if len(rows) <= 1:
+        return rows
+    start = fmap.get("cover_start")
+    if start:
+        same_start = [r for r in rows if same("cover_start", p.cover_start, erp_value(r, "cover_start", fmap))]
+        if len(same_start) == 1:
+            return same_start
+        rows = same_start or rows
+    if fmap.get("chassis_no") and len(rows) > 1:
+        same_chassis = [r for r in rows if same("chassis_no", p.chassis_no, erp_value(r, "chassis_no", fmap))]
+        if same_chassis:
+            rows = same_chassis
+    return rows
+
+
 def reconcile(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Result]:
     fields = fieldnames(fmap)
     out = []
@@ -264,6 +286,7 @@ def reconcile(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Res
             rows = erp.find(doctype, [[doctype, fmap["notify_no"], "like", f"%{key}"]], fields)
             rows = [r for r in rows if notify_key(str(r.get(fmap["notify_no"]) or "")) == key]
         rows, note = screen(rows, fmap)
+        rows = narrow(p, rows, fmap)
         res = compare(p, rows, fmap)
         res.note = "; ".join(x for x in (res.note, note) if x)
         out.append(res)

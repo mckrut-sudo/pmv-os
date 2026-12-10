@@ -9,8 +9,9 @@ Command line (on a PC that can reach erp.pmvbroker.com):
     python daily.py notify รายงาน.pdf [--save]
     python daily.py policy รายงาน.pdf [--save | --offline]
 
-Without --save nothing is written to ERP (trial mode). The bot password is
-asked each run and never stored.
+Without --save nothing is written to ERP (trial mode). The command line asks
+the bot password each run; the window (app.py) can remember it in Windows
+Credential Manager.
 """
 
 from __future__ import annotations
@@ -160,7 +161,39 @@ def save(erp: ERPNext, cfg: dict, results: list[rc.Result],
     return n
 
 
-def write_output(step: str, pdf: str, rep: vr.Report, results: list[rc.Result]) -> str:
+OUT_TITLE = "รายการตรวจสอบรับประกัน"
+
+
+def report_date(step: str, rep: vr.Report) -> str:
+    """Report date as '09-12-2569': confirm date (policy step) or notify date."""
+    if step == "policy":
+        d = rep.header.get("วันที่ยืนยันกรมธรรม์_จาก") or next(
+            (p.confirm_date for p in rep.policies if p.confirm_date), "")
+    else:
+        d = rep.header.get("วันที่รับแจ้ง_จาก") or next(
+            (p.notify_date for p in rep.policies if p.notify_date), "")
+    if not d:
+        now = datetime.now()
+        d = f"{now.day:02d}/{now.month:02d}/{now.year + 543}"
+    return d.replace("/", "-")
+
+
+def output_path(step: str, pdf: str, rep: vr.Report, saved: bool = False) -> str:
+    """Folder of the PDF / รายการตรวจสอบรับประกัน_<step>_<date>[_บันทึกแล้ว].xlsx,
+    adding (2), (3) ... instead of overwriting an existing file."""
+    base = f"{OUT_TITLE}_{STEPS[step]['title']}_{report_date(step, rep)}"
+    if saved:
+        base += "_บันทึกแล้ว"
+    folder = os.path.dirname(os.path.abspath(pdf))
+    out = os.path.join(folder, base + ".xlsx")
+    n = 2
+    while os.path.exists(out):
+        out = os.path.join(folder, f"{base} ({n}).xlsx")
+        n += 1
+    return out
+
+
+def write_output(step: str, pdf: str, rep: vr.Report, results: list[rc.Result], saved: bool = False) -> str:
     """Excel: cover sheet (policy step) + check sheet. Returns the file path."""
     by_notify = {r.policy.notify_no: r for r in results}
     if step == "policy":
@@ -173,8 +206,7 @@ def write_output(step: str, pdf: str, rep: vr.Report, results: list[rc.Result]) 
         write_check_sheet(wb, step, results)
     if not wb.sheetnames:
         wb.create_sheet("ว่าง")
-    stamp = datetime.now().strftime("%H%M")
-    out = f"{os.path.splitext(pdf)[0]}_{STEPS[step]['title']}_{stamp}.xlsx"
+    out = output_path(step, pdf, rep, saved)
     wb.save(out)
     return out
 
@@ -206,6 +238,8 @@ def write_check_sheet(wb: Workbook, step: str, results: list[rc.Result]) -> None
         notes += [f"{rc.CHECKS[f]} ไม่ตรง (ไม่บล็อก)" for f in res.warnings]
         if res.note:
             notes.append(res.note)
+        if p.sum_insured is None and res.status not in (rc.NOT_FOUND, rc.NO_POLICY):
+            notes.append("ทุนประกัน: วิริยะไม่ระบุ กรอกเองใน ERP")
         row += ["; ".join(notes), res.save_note]
         ws.append(row)
         rr = ws.max_row
@@ -248,14 +282,16 @@ def main() -> None:
         for line in summary(results):
             print(" ", line)
         ready = sum(r.write_ok for r in results)
+        saved = False
         if a.save and ready:
             if input(f"บันทึก{STEPS[a.step]['label']} {ready} รายการ พิมพ์ YES เพื่อยืนยัน: ").strip() == "YES":
                 save(erp, cfg, results)
+                saved = True
             else:
                 print("ยกเลิก ไม่ได้บันทึกอะไร")
         elif erp:
             print(f"โหมดทดลอง: พร้อมบันทึก {ready} รายการ (ยังไม่ได้บันทึก)")
-        print("ไฟล์ผลลัพธ์:", write_output(a.step, a.pdf, rep, results))
+        print("ไฟล์ผลลัพธ์:", write_output(a.step, a.pdf, rep, results, saved))
         if erp:
             erp.logout()
     except ERPNextError as e:

@@ -33,7 +33,7 @@ jobs:
           pyinstaller --onefile --windowed --name PMV-Viriyah
           --add-data "glyph_map.json;."
           --collect-data pdfminer
-          --collect-all pypdfium2 --collect-all pypdfium2_raw
+          --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-submodules keyring --copy-metadata keyring
           app.py
 
       - uses: actions/upload-artifact@v4
