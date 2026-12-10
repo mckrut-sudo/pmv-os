@@ -1,0 +1,20 @@
+{
+  "erp_url": "https://erp.pmvbroker.com",
+  "erp_user": "อีเมลของบัญชีบอท",
+  "doctype": "Car Insurance",
+
+  "_comment": "ชื่อช่อง (fieldname) ใน Car Insurance ให้ใส่หลังรันคำสั่ง inspect แล้วส่งไฟล์ erp_fields.txt ให้ Claude",
+  "fields": {
+    "notify_no": "",
+    "pmv_no": "",
+    "policy_no": "",
+    "insured_name": "",
+    "plate": "",
+    "chassis_no": "",
+    "sum_insured": "",
+    "vol_net": "",
+    "vol_gross": "",
+    "cover_start": "",
+    "cover_end": ""
+  }
+}

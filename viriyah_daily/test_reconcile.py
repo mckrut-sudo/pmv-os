@@ -1,0 +1,71 @@
+"""Tests with a fake ERP built from the sample report (no network)."""
+import os
+import sys
+
+import reconcile as rc
+import viriyah_report as vr
+
+SAMPLE = os.environ.get("VIRIYAH_SAMPLE_PDF")
+FMAP = {k: k for k in ("notify_no", "pmv_no", "policy_no", "insured_name", "plate", "chassis_no",
+                       "sum_insured", "vol_net", "vol_gross", "cover_start", "cover_end")}
+
+
+class FakeERP:
+    def __init__(self, rows):
+        self.rows = rows
+        self.updates = []
+
+    def find(self, doctype, filters, fields, limit=20):
+        _, f, op, v = filters[0]
+        if op == "=":
+            return [r for r in self.rows if r[f] == v]
+        return [r for r in self.rows if str(r[f]).endswith(v.strip("%"))]
+
+
+def erp_row(p, i):
+    d = rc.to_date
+    return {"name": f"PMV2612-{i:04d}", "notify_no": rc.notify_key(p.notify_no), "pmv_no": f"P281/{9300+i}",
+            "policy_no": "", "insured_name": p.insured_name, "plate": p.plate, "chassis_no": p.chassis_no,
+            "sum_insured": p.sum_insured, "vol_net": p.vol_net, "vol_gross": p.vol_gross,
+            "cover_start": d(p.cover_start).isoformat(), "cover_end": d(p.cover_end).isoformat()}
+
+
+def test_unit():
+    assert rc.notify_key("69701/รย/E16299") == "E16299"
+    assert rc.policy_for_erp("69701/กธ/E15770-10") == "69701-E15770-10"
+    assert rc.norm_plate("82-8757 สฎ") == rc.norm_plate("82 8757 สฎ")
+    assert rc.norm_name("บริษัท แสงศิริเคมีเกษตร จำกัด") == rc.norm_name("บจ. แสงศิริเคมีเกษตร")
+    assert rc.norm_name("น.ส. สุธิดา นาคสด") == rc.norm_name("นางสาว สุธิดา  นาคสด")
+    assert rc.to_date("21-12-2026") == rc.to_date("21/12/2569") == rc.to_date("2026-12-21")
+
+
+def test_sample():
+    if not SAMPLE:
+        print("skip sample test (set VIRIYAH_SAMPLE_PDF)")
+        return
+    rep = vr.parse(SAMPLE)
+    rows = [erp_row(p, i) for i, p in enumerate(rep.policies)]
+    rows[1]["plate"] = rows[1]["plate"].replace(" ", "-")      # format only -> still ok
+    rows[2]["insured_name"] = "นาย ฝ้อง เพชรทองดี"               # name mismatch
+    rows[3]["chassis_no"] = "XXX"                              # chassis mismatch
+    rows[4]["vol_gross"] = 1.0                                  # premium mismatch
+    rows[5]["policy_no"] = rc.policy_for_erp(rep.policies[5].policy_no)  # already saved
+    rows[6]["policy_no"] = "69701-E99999-10"                   # different policy already there
+    rows[7]["sum_insured"] = 1.0                                # warning only
+    del rows[8]                                                 # not found
+    rows.append(dict(rows[8], name="DUP"))  # duplicate of policy index 9 (list shifted by del)
+    res = {r.policy.seq_no: r for r in rc.reconcile(rep.policies, FakeERP(rows), "Car Insurance", FMAP)}
+    seq = [p.seq_no for p in rep.policies]
+    st = {i: res[s].status for i, s in enumerate(seq)}
+    assert st[0] == rc.OK and st[1] == rc.OK, st
+    assert st[2] == st[3] == st[4] == st[6] == rc.MISMATCH, st
+    assert st[5] == rc.ALREADY and st[7] == rc.OK and st[8] == rc.NOT_FOUND and st[9] == rc.MULTIPLE
+    assert "insured_name" in res[seq[2]].diffs and "chassis_no" in res[seq[3]].diffs
+    assert "sum_insured" in res[seq[7]].warnings
+    print("sample ok:", {k: sum(1 for v in st.values() if v == k) for k in set(st.values())})
+
+
+if __name__ == "__main__":
+    test_unit()
+    test_sample()
+    print("all tests passed")

@@ -3,3 +3,5 @@
 *.xlsx
 output/
 __pycache__/
+# Local settings (bot account) stay on the user's PC
+viriyah_daily/config.json
