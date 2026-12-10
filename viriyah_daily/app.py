@@ -13,14 +13,7 @@ import daily
 from erpnext_client import ERPNextError
 
 FONT = ("Tahoma", 11)
-DEFAULT_CONFIG = {
-    "erp_url": "https://erp.pmvbroker.com",
-    "erp_user": "",
-    "doctype": "Car Insurance",
-    "fields": {k: "" for k in ("notify_no", "pmv_no", "policy_no", "insured_name", "plate",
-                               "chassis_no", "sum_insured", "vol_net", "vol_gross",
-                               "cover_start", "cover_end")},
-}
+DEFAULT_CONFIG = daily.DEFAULT_CONFIG
 
 
 def open_file(path: str) -> None:

@@ -156,6 +156,53 @@ def same(field_name: str, report_val, erp_val) -> bool:
 
 # --------------------------------------------------------------------------- compare
 
+# Fields read from ERP only to screen candidates (not compared with the report)
+SCREEN_FIELDS = ("supplier", "cancel")
+CANCELLED = {"ยกเลิก", "ถอน", "ยกเลิกใบคำขอ"}
+SUPPLIER_MATCH = "วิริยะ"   # applications must be with Viriyah
+
+
+def fieldnames(fmap: dict) -> list[str]:
+    """All ERP fieldnames to fetch (a mapping may be a list of fields)."""
+    out = {"name"}
+    for v in fmap.values():
+        if isinstance(v, (list, tuple)):
+            out.update(x for x in v if x)
+        elif v:
+            out.add(v)
+    return sorted(out)
+
+
+def erp_value(row: dict, key: str, fmap: dict):
+    """Value of a logical field. A list mapping means: for the name, join the
+    parts (คำนำหน้า + ชื่อ + นามสกุล); otherwise take the first non-empty one
+    (ทะเบียน: license_plate, then license_plate2)."""
+    fn = fmap.get(key)
+    if isinstance(fn, (list, tuple)):
+        vals = [str(row.get(f) or "").strip() for f in fn]
+        if key == "insured_name":
+            return " ".join(v for v in vals if v)
+        return next((v for v in vals if v), "")
+    return row.get(fn) if fn else None
+
+
+def screen(rows: list[dict], fmap: dict) -> tuple[list[dict], str]:
+    """Drop cancelled applications and those with another insurer.
+    Returns the remaining rows and a note explaining what was dropped."""
+    notes, kept = [], []
+    for r in rows:
+        cancel = str(erp_value(r, "cancel", fmap) or "").strip()
+        supplier = str(erp_value(r, "supplier", fmap) or "")
+        label = r.get(fmap.get("pmv_no")) or r.get("name")
+        if cancel in CANCELLED:
+            notes.append(f"{label} ถูก{cancel}")
+        elif fmap.get("supplier") and SUPPLIER_MATCH not in supplier:
+            notes.append(f"{label} เป็นของบริษัท {supplier or '(ว่าง)'}")
+        else:
+            kept.append(r)
+    return kept, ("ไม่นับ: " + ", ".join(notes)) if notes else ""
+
+
 def _fill(res: Result, p: Policy, row: dict, fmap: dict) -> None:
     """Compare every configured field of one ERP row with the report row."""
     res.erp_name = row.get("name", "")
@@ -163,10 +210,9 @@ def _fill(res: Result, p: Policy, row: dict, fmap: dict) -> None:
     res.erp_policy_no = str(row.get(fmap["policy_no"]) or "").strip()
     res.erp_notify_no = str(row.get(fmap["notify_no"]) or "").strip()
     for f in CHECKS:
-        fn = fmap.get(f)
-        if not fn:
+        if not fmap.get(f):
             continue
-        erp_val = row.get(fn)
+        erp_val = erp_value(row, f, fmap)
         res.erp_values[f] = erp_val
         rep_val = getattr(p, f)
         if not same(f, rep_val, erp_val):
@@ -205,7 +251,7 @@ def compare(p: Policy, candidates: list[dict], fmap: dict) -> Result:
 
 
 def reconcile(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Result]:
-    fields = ["name"] + sorted({v for v in fmap.values() if v})
+    fields = fieldnames(fmap)
     out = []
     for p in policies:
         key = notify_key(p.notify_no)
@@ -213,7 +259,10 @@ def reconcile(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Res
         if not rows:  # some staff may type the full number, e.g. 69701/รย/E16299
             rows = erp.find(doctype, [[doctype, fmap["notify_no"], "like", f"%{key}"]], fields)
             rows = [r for r in rows if notify_key(str(r.get(fmap["notify_no"]) or "")) == key]
-        out.append(compare(p, rows, fmap))
+        rows, note = screen(rows, fmap)
+        res = compare(p, rows, fmap)
+        res.note = "; ".join(x for x in (res.note, note) if x)
+        out.append(res)
     return out
 
 
@@ -233,6 +282,7 @@ def compare_notify(p: Policy, candidates: list[dict], fmap: dict) -> Result:
     if done:
         res = Result(p, ALREADY)
         _fill(res, p, done[0], fmap)
+        res.write_field, res.write_value = "notify_no", key
         if res.diffs:
             res.status = MISMATCH
         return res
@@ -259,7 +309,7 @@ def compare_notify(p: Policy, candidates: list[dict], fmap: dict) -> Result:
 
 
 def reconcile_notify(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Result]:
-    fields = ["name"] + sorted({v for v in fmap.values() if v})
+    fields = fieldnames(fmap)
     cf = fmap["chassis_no"]
     out = []
     for p in policies:
@@ -268,5 +318,8 @@ def reconcile_notify(policies: list[Policy], erp, doctype: str, fmap: dict) -> l
         if not rows:  # tolerate spaces/dashes or lower case typed in ERP
             rows = erp.find(doctype, [[doctype, cf, "like", f"%{chassis[-8:]}%"]], fields, limit=50)
             rows = [r for r in rows if norm_chassis(r.get(cf)) == chassis]
-        out.append(compare_notify(p, rows, fmap))
+        rows, note = screen(rows, fmap)
+        res = compare_notify(p, rows, fmap)
+        res.note = "; ".join(x for x in (res.note, note) if x)
+        out.append(res)
     return out

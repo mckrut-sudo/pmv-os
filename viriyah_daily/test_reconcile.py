@@ -97,8 +97,54 @@ def test_notify():
     print("notify ok:", {k: st.count(k) for k in set(st)})
 
 
+def real_row(p, i, **over):
+    """An ERP row shaped like PMV's real Car Insurance fields."""
+    import daily
+    prefix, first, *last = p.insured_name.split(" ")
+    d = rc.to_date
+    row = {"name": f"PMV2612-{i:04d}", "receipt_no": f"P281/{9300+i}", "confirm_no": "",
+           "policy_number": "", "prefix_name": prefix, "insured_name": first,
+           "last_name": " ".join(last), "license_plate": p.plate, "license_plate2": "",
+           "chassis_no": p.chassis_no, "damage_car": p.sum_insured, "in_net": p.vol_net,
+           "in_total": p.vol_gross, "posting_date": d(p.cover_start).isoformat(),
+           "ext_date": d(p.cover_end).isoformat(), "supplier": "วิริยะประกันภัย", "cancel": ""}
+    row.update(over)
+    return row
+
+
+def test_real_mapping():
+    if not NOTIFY_PDF:
+        print("skip real-mapping test (set VIRIYAH_NOTIFY_PDF)")
+        return
+    import daily
+    fmap = daily.DEFAULT_FIELDS
+    rep = vr.parse(NOTIFY_PDF)
+    P = rep.policies
+    rows = [real_row(p, i) for i, p in enumerate(P)]
+    rows[1].update(license_plate="", license_plate2=P[1].plate)        # plate only in 2nd field
+    rows[2].update(cancel="ยกเลิก")                                     # cancelled -> not used
+    rows.append(real_row(P[3], 90, supplier="ทิพยประกันภัย"))          # other insurer, same car
+    rows[4].update(supplier="ทิพยประกันภัย")                           # only app is other insurer
+    res = rc.reconcile_notify(P, FakeERP(rows), "Car Insurance", fmap)
+    st = [r.status for r in res]
+    assert st[0] == rc.OK and res[0].erp_values["insured_name"] == P[0].insured_name, res[0].erp_values
+    assert st[1] == rc.OK, (st[1], res[1].diffs)
+    assert st[2] == rc.NOT_FOUND and "ยกเลิก" in res[2].note, res[2].note
+    assert st[3] == rc.OK and res[3].erp_name == "PMV2612-0003", (st[3], res[3].erp_name)
+    assert st[4] == rc.NOT_FOUND and "ทิพย" in res[4].note
+    # step 2 with the notify numbers now filled
+    for r, p in zip(rows, P):
+        r["confirm_no"] = rc.notify_key(p.notify_no)
+    res2 = rc.reconcile(P, FakeERP(rows[:len(P)]), "Car Insurance", fmap)
+    st2 = [r.status for r in res2]
+    assert all(s in (rc.OK, rc.NO_POLICY, rc.NOT_FOUND) for s in st2), st2
+    assert sum(s == rc.NO_POLICY for s in st2) == 4
+    print("real mapping ok:", {k: st.count(k) for k in set(st)}, {k: st2.count(k) for k in set(st2)})
+
+
 if __name__ == "__main__":
     test_unit()
     test_sample()
     test_notify()
+    test_real_mapping()
     print("all tests passed")

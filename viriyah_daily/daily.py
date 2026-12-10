@@ -41,6 +41,29 @@ STEPS = {
 }
 NEEDED_FIELDS = ("notify_no", "pmv_no", "policy_no", "chassis_no")
 
+# Car Insurance fieldnames in PMV's ERPNext 7.2 (from erp_fields.txt, 10/12/2569)
+DEFAULT_FIELDS = {
+    "notify_no": "confirm_no",          # เลขที่รับแจ้ง
+    "pmv_no": "receipt_no",             # ลำดับที่ (เลข PMV)
+    "policy_no": "policy_number",       # เลขที่กรมธรรม์
+    "insured_name": ["prefix_name", "insured_name", "last_name"],
+    "plate": ["license_plate", "license_plate2"],
+    "chassis_no": "chassis_no",
+    "sum_insured": "damage_car",        # ความเสียหายต่อรถยนต์
+    "vol_net": "in_net",                # เบี้ยสุทธิ
+    "vol_gross": "in_total",            # รวมเบี้ยประกัน
+    "cover_start": "posting_date",      # วันที่เริ่ม
+    "cover_end": "ext_date",            # วันที่หมดอายุ
+    "supplier": "supplier",             # บริษัท (ต้องเป็นวิริยะ)
+    "cancel": "cancel",                 # ยกเลิก / ถอน
+}
+DEFAULT_CONFIG = {
+    "erp_url": "https://erp.pmvbroker.com",
+    "erp_user": "",
+    "doctype": "Car Insurance",
+    "fields": DEFAULT_FIELDS,
+}
+
 RED = PatternFill("solid", fgColor="F8CBAD")
 YELLOW = PatternFill("solid", fgColor="FFF2CC")
 GREEN = PatternFill("solid", fgColor="E2EFDA")
@@ -54,7 +77,14 @@ def load_config() -> dict:
     if not os.path.exists(CONFIG):
         raise ERPNextError(f"ไม่พบไฟล์ตั้งค่า {CONFIG}")
     with open(CONFIG, encoding="utf-8") as fh:
-        return json.load(fh)
+        cfg = json.load(fh)
+    # Fill anything left empty with the built-in mapping
+    fields = dict(DEFAULT_FIELDS)
+    fields.update({k: v for k, v in (cfg.get("fields") or {}).items() if v})
+    cfg["fields"] = fields
+    for k in ("erp_url", "doctype"):
+        cfg[k] = cfg.get(k) or DEFAULT_CONFIG[k]
+    return cfg
 
 
 def save_config(cfg: dict) -> None:
