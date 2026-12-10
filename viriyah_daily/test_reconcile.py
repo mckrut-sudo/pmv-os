@@ -19,7 +19,7 @@ class FakeERP:
         _, f, op, v = filters[0]
         if op == "=":
             return [r for r in self.rows if r[f] == v]
-        return [r for r in self.rows if str(r[f]).endswith(v.strip("%"))]
+        return [r for r in self.rows if v.strip("%") in str(r[f])]
 
 
 def erp_row(p, i):
@@ -65,7 +65,40 @@ def test_sample():
     print("sample ok:", {k: sum(1 for v in st.values() if v == k) for k in set(st.values())})
 
 
+NOTIFY_PDF = os.environ.get("VIRIYAH_NOTIFY_PDF")
+
+
+def test_notify():
+    if not NOTIFY_PDF:
+        print("skip notify test (set VIRIYAH_NOTIFY_PDF)")
+        return
+    rep = vr.parse(NOTIFY_PDF)
+    assert len(rep.policies) == 12 and not rep.warnings, rep.warnings
+    rows = []
+    for i, p in enumerate(rep.policies):
+        r = erp_row(p, i)
+        r["notify_no"] = ""                       # step 1: not entered yet
+        rows.append(r)
+    # renewal: last year's application for car 0, already has an old number
+    rows.append(dict(rows[0], name="OLD", notify_no="E10000"))
+    rows[1]["chassis_no"] = rows[1]["chassis_no"].lower()   # case only -> ok
+    rows[2]["insured_name"] = "นาย อื่น"                     # mismatch
+    rows[3]["notify_no"] = rc.notify_key(rep.policies[3].notify_no)  # already done
+    del rows[4]                                               # not in ERP
+    rows.append(dict(rows[5], name="DUP"))                   # two open apps for car 6...
+    rows[-1]["cover_start"] = "2025-01-01"                    # ...but only one matches dates
+    res = rc.reconcile_notify(rep.policies, FakeERP(rows), "Car Insurance", FMAP)
+    st = [r.status for r in res]
+    assert st[0] == rc.OK and res[0].write_value == rc.notify_key(rep.policies[0].notify_no), st
+    assert st[1] == rc.OK and st[2] == rc.MISMATCH and st[3] == rc.ALREADY and st[4] == rc.NOT_FOUND, st
+    assert st[6] == rc.OK and res[6].erp_name != "DUP", st
+    # no policy number is ever written in step 1
+    assert all(r.write_field in ("", "notify_no") for r in res)
+    print("notify ok:", {k: st.count(k) for k in set(st)})
+
+
 if __name__ == "__main__":
     test_unit()
     test_sample()
+    test_notify()
     print("all tests passed")

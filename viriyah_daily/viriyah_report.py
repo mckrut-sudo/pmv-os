@@ -42,6 +42,7 @@ LINE1_MERGE = {"c2": "c", "f": "e"}  # on line 1 the name / chassis may run on
 
 RE_NOTIFY = re.compile(r"^\d+/รย/\S+$")
 RE_POLICY = re.compile(r"^\d+/กธ/\S+$")
+RE_RECEIPT = re.compile(r"^\d+E\d+$")   # เลขที่ใบรับฝาก, e.g. 69701E16299
 RE_FOOTER_TOTAL = re.compile(r"รวมทั้งสิ้น")
 
 
@@ -227,8 +228,13 @@ def parse(path: str) -> Report:
                 c2 = _cells(ln)
                 a2 = c2.get("a", "")
                 first = a2.split(" ")[0] if a2 else ""
-                if current is not None and RE_POLICY.match(first):
-                    current.policy_no = first
+                # Line 2 of a policy. The policy number is blank until Viriyah
+                # issues it (status "ตท.ยืนยัน"), so recognise the line by the
+                # receipt number, which every row has.
+                is_line2 = RE_POLICY.match(first) or RE_RECEIPT.match(c2.get("c", "").split(" ")[0])
+                if current is not None and is_line2 and not current.receipt_no:
+                    if RE_POLICY.match(first):
+                        current.policy_no = first
                     rest_b = " ".join(a2.split(" ")[1:]) or c2.get("b", "")
                     current.confirm_date = be_long(c2.get("b", rest_b))
                     current.receipt_no = c2.get("c", "")
@@ -319,7 +325,8 @@ def _check(rep: Report) -> None:
             if abs(s - t[key]) > 0.005:
                 w.append(f"ผลรวม{LABELS[attr]} {s:,.2f} ไม่ตรงกับยอดท้ายรายงาน {t[key]:,.2f}")
     for p in rep.policies:
-        missing = [k for k in ("policy_no", "chassis_no", "insured_name") if not getattr(p, k)]
+        # policy_no may legitimately be blank (not issued yet)
+        missing = [k for k in ("receipt_no", "chassis_no", "insured_name") if not getattr(p, k)]
         if missing:
             w.append(f"รายการที่ {p.seq_no}: ไม่พบ {', '.join(missing)}")
 

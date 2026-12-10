@@ -1,5 +1,11 @@
 """Compare Viriyah report rows with PMV's Car Insurance applications in ERPNext.
 
+Two steps, run at different times from the same kind of report:
+1. ลงเลขรับแจ้ง (report filtered by วันที่รับแจ้ง): find the application by
+   chassis number among those whose notify field is still empty, check it,
+   and write only the short notify number (E16299).
+2. ลงเลขกรมธรรม์ (report filtered by วันที่ยืนยันกรมธรรม์): rules below.
+
 Rules agreed with PMV:
 - Match on เลขที่รับแจ้ง: report '69701/รย/E16299' <-> ERP 'E16299'.
 - Name, plate and chassis must match. Plates match when the letters and
@@ -23,13 +29,15 @@ ALREADY = "already"          # ERP already has this same policy number
 MISMATCH = "mismatch"        # some field differs -> manual
 NOT_FOUND = "not_found"      # no application with this notify number
 MULTIPLE = "multiple"        # more than one application -> manual
+NO_POLICY = "no_policy"      # Viriyah has not issued the policy number yet
 
 STATUS_TH = {
-    OK: "✅ ตรงกัน พร้อมบันทึกเลขกรมธรรม์",
-    ALREADY: "✅ ตรงกัน มีเลขกรมธรรม์ใน ERP แล้ว",
+    OK: "✅ ตรงกัน พร้อมบันทึก",
+    ALREADY: "✅ ตรงกัน มีข้อมูลนี้ใน ERP แล้ว",
     MISMATCH: "⚠️ ข้อมูลไม่ตรง ทำแมนนวล",
     NOT_FOUND: "❓ ไม่พบใบคำขอใน ERP",
     MULTIPLE: "❓ พบใบคำขอมากกว่า 1 ใบ",
+    NO_POLICY: "⏳ ยังไม่ออกกรมธรรม์ ข้าม",
 }
 
 # field -> Thai label; BLOCKING fields stop the policy number from being written
@@ -53,6 +61,11 @@ class Result:
     erp_name: str = ""             # ERP document id, e.g. PMV2612-0324
     pmv_no: str = ""               # ลำดับที่, e.g. P281/9366
     erp_policy_no: str = ""
+    erp_notify_no: str = ""
+    write_field: str = ""          # key in fmap to write: "policy_no" or "notify_no"
+    write_value: str = ""
+    note: str = ""
+    save_note: str = ""
     erp_values: dict = field(default_factory=dict)
     diffs: dict = field(default_factory=dict)      # field -> (report, erp)
     warnings: dict = field(default_factory=dict)   # non-blocking differences
@@ -143,19 +156,12 @@ def same(field_name: str, report_val, erp_val) -> bool:
 
 # --------------------------------------------------------------------------- compare
 
-def compare(p: Policy, candidates: list[dict], fmap: dict) -> Result:
-    """candidates: ERP rows found for this notify number (keys = ERP fieldnames)."""
-    if not candidates:
-        return Result(p, NOT_FOUND)
-    if len(candidates) > 1:
-        r = Result(p, MULTIPLE)
-        r.pmv_no = ", ".join(str(c.get(fmap["pmv_no"]) or "") for c in candidates)
-        return r
-
-    row = candidates[0]
-    res = Result(p, OK, erp_name=row.get("name", ""),
-                 pmv_no=str(row.get(fmap["pmv_no"]) or ""),
-                 erp_policy_no=str(row.get(fmap["policy_no"]) or "").strip())
+def _fill(res: Result, p: Policy, row: dict, fmap: dict) -> None:
+    """Compare every configured field of one ERP row with the report row."""
+    res.erp_name = row.get("name", "")
+    res.pmv_no = str(row.get(fmap["pmv_no"]) or "")
+    res.erp_policy_no = str(row.get(fmap["policy_no"]) or "").strip()
+    res.erp_notify_no = str(row.get(fmap["notify_no"]) or "").strip()
     for f in CHECKS:
         fn = fmap.get(f)
         if not fn:
@@ -166,12 +172,32 @@ def compare(p: Policy, candidates: list[dict], fmap: dict) -> Result:
         if not same(f, rep_val, erp_val):
             (res.diffs if f in BLOCKING else res.warnings)[f] = (rep_val, erp_val)
 
-    want = policy_for_erp(p.policy_no)
+
+def _multiple(p: Policy, rows: list[dict], fmap: dict) -> Result:
+    r = Result(p, MULTIPLE)
+    r.pmv_no = ", ".join(str(c.get(fmap["pmv_no"]) or "") for c in rows)
+    return r
+
+
+# --------------------------------------------------------------------------- step 2: policy number
+
+def compare(p: Policy, candidates: list[dict], fmap: dict) -> Result:
+    """candidates: ERP rows found for this notify number (keys = ERP fieldnames)."""
+    if not p.policy_no:
+        return Result(p, NO_POLICY)
+    if not candidates:
+        return Result(p, NOT_FOUND)
+    if len(candidates) > 1:
+        return _multiple(p, candidates, fmap)
+
+    res = Result(p, OK)
+    _fill(res, p, candidates[0], fmap)
+    res.write_field, res.write_value = "policy_no", policy_for_erp(p.policy_no)
     if res.erp_policy_no:
-        if res.erp_policy_no.replace(" ", "") == want:
+        if res.erp_policy_no.replace(" ", "") == res.write_value:
             res.status = ALREADY if not res.diffs else MISMATCH
         else:
-            res.diffs["policy_no"] = (want, res.erp_policy_no)
+            res.diffs["policy_no"] = (res.write_value, res.erp_policy_no)
             res.status = MISMATCH
     elif res.diffs:
         res.status = MISMATCH
@@ -188,4 +214,59 @@ def reconcile(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Res
             rows = erp.find(doctype, [[doctype, fmap["notify_no"], "like", f"%{key}"]], fields)
             rows = [r for r in rows if notify_key(str(r.get(fmap["notify_no"]) or "")) == key]
         out.append(compare(p, rows, fmap))
+    return out
+
+
+# --------------------------------------------------------------------------- step 1: notify number
+
+def compare_notify(p: Policy, candidates: list[dict], fmap: dict) -> Result:
+    """candidates: ERP rows with the same chassis number.
+
+    Only applications whose notify field is still empty may receive the
+    number; older applications for the same car (renewals) are ignored.
+    """
+    key = notify_key(p.notify_no)
+    nf = fmap["notify_no"]
+    done = [r for r in candidates if notify_key(str(r.get(nf) or "")) == key]
+    empty = [r for r in candidates if not str(r.get(nf) or "").strip()]
+
+    if done:
+        res = Result(p, ALREADY)
+        _fill(res, p, done[0], fmap)
+        if res.diffs:
+            res.status = MISMATCH
+        return res
+    if not empty:
+        res = Result(p, NOT_FOUND)
+        if candidates:  # same car, but every application already has another number
+            res.note = "เลขตัวถังนี้มีใบคำขอที่ลงเลขรับแจ้งอื่นไว้แล้ว: " + ", ".join(
+                f"{r.get(fmap['pmv_no']) or r.get('name')} ({r.get(nf)})" for r in candidates)
+        return res
+    if len(empty) > 1:
+        # several open applications for one car: keep the one whose cover start matches
+        start = fmap.get("cover_start")
+        same_start = [r for r in empty if start and same("cover_start", p.cover_start, r.get(start))]
+        if len(same_start) != 1:
+            return _multiple(p, empty, fmap)
+        empty = same_start
+
+    res = Result(p, OK)
+    _fill(res, p, empty[0], fmap)
+    res.write_field, res.write_value = "notify_no", key
+    if res.diffs:
+        res.status = MISMATCH
+    return res
+
+
+def reconcile_notify(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Result]:
+    fields = ["name"] + sorted({v for v in fmap.values() if v})
+    cf = fmap["chassis_no"]
+    out = []
+    for p in policies:
+        chassis = norm_chassis(p.chassis_no)
+        rows = erp.find(doctype, [[doctype, cf, "=", chassis]], fields, limit=50)
+        if not rows:  # tolerate spaces/dashes or lower case typed in ERP
+            rows = erp.find(doctype, [[doctype, cf, "like", f"%{chassis[-8:]}%"]], fields, limit=50)
+            rows = [r for r in rows if norm_chassis(r.get(cf)) == chassis]
+        out.append(compare_notify(p, rows, fmap))
     return out

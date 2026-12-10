@@ -21,7 +21,11 @@ from io import BytesIO
 
 from fontTools.ttLib import TTFont
 
-GLYPH_MAP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "glyph_map.json")
+import sys
+
+# Inside the PyInstaller .exe, bundled data files live under sys._MEIPASS.
+_BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+GLYPH_MAP_PATH = os.path.join(_BASE, "glyph_map.json")
 
 
 def glyph_hash(font: TTFont, glyph_name: str) -> str:
