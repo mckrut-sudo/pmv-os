@@ -19,7 +19,9 @@ class FakeERP:
         _, f, op, v = filters[0]
         if op == "=":
             return [r for r in self.rows if r[f] == v]
-        return [r for r in self.rows if v.strip("%") in str(r[f])]
+        import fnmatch  # SQL LIKE, case-insensitive like MySQL
+        pat = v.replace("%", "*").lower()
+        return [r for r in self.rows if fnmatch.fnmatch(str(r[f]).lower(), pat)]
 
 
 def erp_row(p, i):
@@ -37,6 +39,10 @@ def test_unit():
     assert rc.norm_name("บริษัท แสงศิริเคมีเกษตร จำกัด") == rc.norm_name("บจ. แสงศิริเคมีเกษตร")
     assert rc.norm_name("น.ส. สุธิดา นาคสด") == rc.norm_name("นางสาว สุธิดา  นาคสด")
     assert rc.to_date("21-12-2026") == rc.to_date("21/12/2569") == rc.to_date("2026-12-21")
+    assert rc.same("vol_net", 14499.76, 14499.757009) and rc.same("vol_net", 4188.61, 4188.607477)
+    assert not rc.same("vol_net", 100.00, 100.02)
+    assert rc.same("sum_insured", None, 100000)          # 2+/3+: no sum insured in report
+    assert rc.same("chassis_no", "LN908244779", "ln90-8244779")
 
 
 def test_sample():
@@ -125,8 +131,17 @@ def test_real_mapping():
     rows[2].update(cancel="ยกเลิก")                                     # cancelled -> not used
     rows.append(real_row(P[3], 90, supplier="ทิพยประกันภัย"))          # other insurer, same car
     rows[4].update(supplier="ทิพยประกันภัย")                           # only app is other insurer
+    rows[5].update(chassis_no=P[5].chassis_no[:4] + "-" + P[5].chassis_no[4:].lower())  # old dashed chassis
+    rows[6].update(chassis_no="ZZZ123456")                                # chassis typed wrong
+    rows[7].update(in_net=round(P[7].vol_net, 2) + 0.004999)              # long decimals
+    rows[8].update(damage_car=999999)                                      # report shows sum insured
     res = rc.reconcile_notify(P, FakeERP(rows), "Car Insurance", fmap)
     st = [r.status for r in res]
+    assert st[5] == rc.OK and res[5].write_value, (st[5], res[5].note)
+    assert st[6] == rc.MISMATCH and "chassis_no" in res[6].diffs and "ทะเบียนหรือชื่อ" in res[6].note, (st[6], res[6].note)
+    assert st[7] == rc.OK, res[7].diffs
+    assert ("sum_insured" in res[8].warnings) == (P[8].sum_insured is not None)
+    assert all("sum_insured" not in r.warnings for r, p in zip(res, P) if p.sum_insured is None)
     assert st[0] == rc.OK and res[0].erp_values["insured_name"] == P[0].insured_name, res[0].erp_values
     assert st[1] == rc.OK, (st[1], res[1].diffs)
     assert st[2] == rc.NOT_FOUND and "ยกเลิก" in res[2].note, res[2].note
@@ -137,7 +152,7 @@ def test_real_mapping():
         r["confirm_no"] = rc.notify_key(p.notify_no)
     res2 = rc.reconcile(P, FakeERP(rows[:len(P)]), "Car Insurance", fmap)
     st2 = [r.status for r in res2]
-    assert all(s in (rc.OK, rc.NO_POLICY, rc.NOT_FOUND) for s in st2), st2
+    assert all(s in (rc.OK, rc.NO_POLICY, rc.NOT_FOUND, rc.MISMATCH) for s in st2), st2
     assert sum(s == rc.NO_POLICY for s in st2) == 4
     print("real mapping ok:", {k: st.count(k) for k in set(st)}, {k: st2.count(k) for k in set(st2)})
 

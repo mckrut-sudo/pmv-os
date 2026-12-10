@@ -144,11 +144,15 @@ def same(field_name: str, report_val, erp_val) -> bool:
         return norm_plate(report_val) == norm_plate(erp_val)
     if field_name == "chassis_no":
         return norm_chassis(report_val) == norm_chassis(erp_val)
+    if field_name == "sum_insured" and to_float(report_val) is None:
+        return True  # 2+/3+: Viriyah prints "-", nothing to compare
     if field_name in ("vol_net", "vol_gross", "sum_insured"):
         a, b = to_float(report_val), to_float(erp_val)
         if a is None and b in (None, 0.0):
             return True
-        return a is not None and b is not None and abs(a - b) < 0.005
+        # ERP stores computed premiums with full decimals (14499.757009);
+        # compare at 2 decimals, as the ERP screen shows them.
+        return a is not None and b is not None and abs(round(a, 2) - round(b, 2)) < 0.005
     if field_name in ("cover_start", "cover_end"):
         return to_date(report_val) == to_date(erp_val)
     return str(report_val).strip() == str(erp_val).strip()
@@ -308,18 +312,53 @@ def compare_notify(p: Policy, candidates: list[dict], fmap: dict) -> Result:
     return res
 
 
+def loose_like(text: str) -> str:
+    """LIKE pattern that also matches dashes/spaces typed between characters:
+    'LN908244779' -> '%L%N%9%0%8%2%4%4%7%7%9%'."""
+    return "%" + "%".join(text) + "%"
+
+
+def find_by_chassis(erp, doctype: str, fmap: dict, fields: list[str], chassis: str) -> list[dict]:
+    cf = fmap["chassis_no"]
+    rows = erp.find(doctype, [[doctype, cf, "=", chassis]], fields, limit=50)
+    if not rows:  # old renewals may have dashes inside, or lower case
+        rows = erp.find(doctype, [[doctype, cf, "like", loose_like(chassis)]], fields, limit=50)
+    return [r for r in rows if norm_chassis(r.get(cf)) == chassis]
+
+
+def find_by_plate_or_name(erp, doctype: str, fmap: dict, fields: list[str], p: Policy) -> list[dict]:
+    """Fallback when the chassis is not found: same plate or same full name."""
+    found: dict[str, dict] = {}
+    plate = norm_plate(p.plate)
+    plate_fields = fmap["plate"] if isinstance(fmap["plate"], (list, tuple)) else [fmap["plate"]]
+    if plate:
+        for pf in plate_fields:
+            for r in erp.find(doctype, [[doctype, pf, "like", loose_like(plate)]], fields, limit=50):
+                if norm_plate(r.get(pf)) == plate:
+                    found[r["name"]] = r
+    name_fields = fmap["insured_name"]
+    parts = p.insured_name.split(" ")
+    if isinstance(name_fields, (list, tuple)) and len(parts) >= 2:
+        first_field = name_fields[1]  # ชื่อ (without prefix)
+        for r in erp.find(doctype, [[doctype, first_field, "like", f"%{parts[1]}%"]], fields, limit=50):
+            if norm_name(erp_value(r, "insured_name", fmap)) == norm_name(p.insured_name):
+                found[r["name"]] = r
+    return list(found.values())
+
+
 def reconcile_notify(policies: list[Policy], erp, doctype: str, fmap: dict) -> list[Result]:
     fields = fieldnames(fmap)
-    cf = fmap["chassis_no"]
     out = []
     for p in policies:
         chassis = norm_chassis(p.chassis_no)
-        rows = erp.find(doctype, [[doctype, cf, "=", chassis]], fields, limit=50)
-        if not rows:  # tolerate spaces/dashes or lower case typed in ERP
-            rows = erp.find(doctype, [[doctype, cf, "like", f"%{chassis[-8:]}%"]], fields, limit=50)
-            rows = [r for r in rows if norm_chassis(r.get(cf)) == chassis]
-        rows, note = screen(rows, fmap)
+        rows, note = screen(find_by_chassis(erp, doctype, fmap, fields, chassis), fmap)
+        fallback = ""
+        if not rows:
+            rows2, note2 = screen(find_by_plate_or_name(erp, doctype, fmap, fields, p), fmap)
+            if rows2:
+                rows, note = rows2, note2
+                fallback = "ไม่พบเลขตัวถังนี้ใน ERP แต่พบใบคำขอที่ทะเบียนหรือชื่อตรงกัน"
         res = compare_notify(p, rows, fmap)
-        res.note = "; ".join(x for x in (res.note, note) if x)
+        res.note = "; ".join(x for x in (fallback, res.note, note) if x)
         out.append(res)
     return out
