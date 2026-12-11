@@ -124,7 +124,7 @@ class App:
                       command=lambda: self.start("notify")),
             tk.Button(bar, text="2) ลงเลขกรมธรรม์ + ใบปะหน้า", font=FONT, width=26, height=2,
                       command=lambda: self.start("policy")),
-            tk.Button(bar, text="ตั้งค่า / ตรวจโครงสร้าง ERP", font=FONT, width=22, height=2,
+            tk.Button(bar, text="ทดสอบการเชื่อมต่อ ERP", font=FONT, width=22, height=2,
                       command=self.settings),
             tk.Button(bar, text="ล้างรหัสที่จำไว้", font=FONT, width=14, height=2,
                       command=self.forget),
@@ -229,16 +229,19 @@ class App:
         if not cred:
             return
         self.set_busy(True)
-        self.log("\nกำลังตรวจโครงสร้าง ERP ...")
+        self.log("\nกำลังทดสอบการเชื่อมต่อ ERP ...")
 
         def work():
             try:
                 erp = self.connect(cfg, cred)
-                out = daily.inspect(erp, cfg)
+                missing, out = daily.inspect(erp, cfg)
                 erp.logout()
-                self.ui(lambda: self.log(f"✅ ล็อกอินได้ บันทึกรายชื่อช่องข้อมูลที่ {out}\n"
-                                         "ส่งไฟล์นี้ให้ Claude เพื่อใส่ชื่อช่องในไฟล์ตั้งค่า"))
-                self.ui(lambda: open_file(out))
+                if not missing:
+                    self.ui(lambda: self.log("✅ เชื่อมต่อได้ ช่องข้อมูลครบ"))
+                else:
+                    self.ui(lambda: self.log(
+                        f"❌ เชื่อมต่อได้ แต่ไม่พบช่องข้อมูลใน ERP: {', '.join(missing)}\n"
+                        f"บันทึกรายชื่อช่องข้อมูลไว้ที่ {out}\nส่งไฟล์นี้ให้ Claude เพื่อแก้โปรแกรม"))
             except Exception as e:  # show any failure to the user
                 self.ui(lambda e=e: self.log(f"❌ {e}"))
             finally:

@@ -107,8 +107,15 @@ def connect(cfg: dict, password: str) -> ERPNext:
 
 # --------------------------------------------------------------------------- inspect
 
-def inspect(erp: ERPNext, cfg: dict) -> str:
+def inspect(erp: ERPNext, cfg: dict) -> tuple[list[str], str | None]:
+    """Check that every ERP field the program uses still exists.
+    Returns (missing fieldnames, erp_fields.txt path); the file is written
+    only when something is missing, so it can be sent for fixing."""
     meta = erp.get_meta(cfg["doctype"])
+    have = {f.get("fieldname") for f in meta.get("fields", [])}
+    missing = [f for f in rc.fieldnames(cfg["fields"]) if f != "name" and f not in have]
+    if not missing:
+        return [], None
     lines = [f"DocType: {meta.get('name')}  is_submittable={meta.get('is_submittable')}", "",
              "fieldname\tlabel\tfieldtype\tallow_on_submit\toptions"]
     for f in meta.get("fields", []):
@@ -119,7 +126,7 @@ def inspect(erp: ERPNext, cfg: dict) -> str:
     out = os.path.join(APP_DIR, "erp_fields.txt")
     with open(out, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
-    return out
+    return missing, out
 
 
 # --------------------------------------------------------------------------- run a step
@@ -271,7 +278,9 @@ def main() -> None:
         if cfg:
             erp = connect(cfg, getpass.getpass(f"รหัสผ่านของ {cfg['erp_user']}: "))
         if a.step == "inspect":
-            print("บันทึกรายชื่อช่องข้อมูล ->", inspect(erp, cfg))
+            missing, out = inspect(erp, cfg)
+            print("✅ เชื่อมต่อได้ ช่องข้อมูลครบ" if not missing else
+                  f"❌ ไม่พบช่อง: {', '.join(missing)}\nบันทึกรายชื่อช่องข้อมูล -> {out}")
             return
         if not a.pdf:
             sys.exit("ต้องระบุไฟล์ PDF")
