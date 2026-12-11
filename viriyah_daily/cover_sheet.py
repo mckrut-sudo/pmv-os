@@ -22,7 +22,8 @@ import viriyah_report as vr
 
 ROWS_PER_PAGE = 25
 FONT_NAME = "TH SarabunPSK"
-SIGNER = "ตุ๊กตาการเงิน"
+SIGN_LINE = "ลงชื่อ" + "." * 45
+SIGN_NAME = "(" + "." * 45 + ")"
 SIGNER_ROLE = "ผู้รับมอบ/ตัวแทน"
 
 THAI_MONTHS = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
@@ -127,7 +128,7 @@ def build(rep: vr.Report, out_path: str, results: dict | None = None, wb: Workbo
                 c.border = Border(bottom=Side(style="double"))
             ws.cell(r, 5).border = Border(bottom=Side(style="double"))
             r += 3
-            for text in (SIGNER, SIGNER_ROLE, f".....{d}..../.....{m}...../.....{str(y)[-2:]}......"):
+            for text in (SIGN_LINE, SIGN_NAME, SIGNER_ROLE, f".....{d}..../.....{m}...../.....{str(y)[-2:]}......"):
                 ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=ncol)
                 c = ws.cell(r, 1, text)
                 c.font, c.alignment = f_norm, center

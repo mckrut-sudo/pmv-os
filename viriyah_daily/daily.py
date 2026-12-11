@@ -218,6 +218,15 @@ def write_output(step: str, pdf: str, rep: vr.Report, results: list[rc.Result], 
     return out
 
 
+MONEY = ("vol_net", "vol_gross", "sum_insured")
+
+
+def money(v):
+    """Round to 2 decimals for display; leave text such as '-' alone."""
+    x = rc.to_float(v)
+    return round(x, 2) if x is not None else v
+
+
 def write_check_sheet(wb: Workbook, step: str, results: list[rc.Result]) -> None:
     ws = wb.create_sheet("ผลตรวจเทียบ")
     label = STEPS[step]["label"]
@@ -240,7 +249,10 @@ def write_check_sheet(wb: Workbook, step: str, results: list[rc.Result]) -> None
         row = [p.seq_no, rc.STATUS_TH[res.status], res.pmv_no, res.erp_name, p.notify_no,
                p.policy_no, res.write_value if res.status == rc.OK else ""]
         for f in pairs:
-            row += [getattr(p, f), res.erp_values.get(f)]
+            a, b = getattr(p, f), res.erp_values.get(f)
+            if f in MONEY:  # ERP keeps long decimals (14499.757009): show 2 decimals
+                a, b = money(a), money(b)
+            row += [a, b]
         notes = [f"{rc.CHECKS.get(f, 'เลขกรมธรรม์ใน ERP')} ไม่ตรง" for f in res.diffs]
         notes += [f"{rc.CHECKS[f]} ไม่ตรง (ไม่บล็อก)" for f in res.warnings]
         if res.note:
@@ -252,6 +264,9 @@ def write_check_sheet(wb: Workbook, step: str, results: list[rc.Result]) -> None
         rr = ws.max_row
         ws.cell(rr, 2).fill = GREEN if res.status in (rc.OK, rc.ALREADY) else YELLOW
         for i, f in enumerate(pairs):
+            if f in MONEY:
+                ws.cell(rr, first_pair_col + 2 * i).number_format = "#,##0.00"
+                ws.cell(rr, first_pair_col + 1 + 2 * i).number_format = "#,##0.00"
             fill = RED if f in res.diffs else YELLOW if f in res.warnings else None
             if fill:
                 ws.cell(rr, first_pair_col + 2 * i).fill = fill
